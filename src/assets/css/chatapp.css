@@ -278,16 +278,46 @@ body {
 .user-list-info {
   flex-grow: 1;
   overflow: hidden;
+  min-width: 0;
+}
+
+.user-list-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
 }
 
 .user-list-name {
   font-size: 0.95rem;
   font-weight: 600;
   color: #1a1a1a;
-  margin-bottom: 4px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.unread-badge {
+  background: linear-gradient(135deg, #22c55e, #16a34a);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(34, 197, 94, 0.35);
+}
+
+.list-group-item.active .unread-badge {
+  background: #ffffff;
+  color: #6e8efb;
+  box-shadow: none;
 }
 
 .user-list-status {

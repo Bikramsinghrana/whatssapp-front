@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import './../../assets/css/chatapp.css';
-import { getUsers, getConversation, sendMessage, logout, sendHeartbeat, updateOnlineStatus, markMessagesAsRead, deleteMessage } from '../../Common/Api';
+import { getUsers, getConversation, sendMessage, logout, sendHeartbeat, updateOnlineStatus, markMessagesAsRead } from '../../Common/Api';
 import echo from '../../utils/echo';
 
 import ChatRoom from './ChatRoom';
@@ -13,7 +13,13 @@ const ChatApp = () => {
     const [messages, setMessages] = useState([]);
     const [input, setInput] = useState('');
     const [currentUser, setCurrentUser] = useState(null);
+    const activeUserRef = useRef(null);
+    const seenMessageIdsRef = useRef(new Set());
     const navigate = useNavigate();
+
+    useEffect(() => {
+        activeUserRef.current = activeUser;
+    }, [activeUser]);
 
     // ✅ Check authentication and load current user
     useEffect(() => {
@@ -76,139 +82,117 @@ const ChatApp = () => {
 
     // ✅ Listen for real-time messages via Pusher
     useEffect(() => {
-        if (!currentUser) return;
+        if (!currentUser?.id) return;
 
-        console.log('Setting up Pusher listener for user:', currentUser.id);
+        const channelName = `chat.${currentUser.id}`;
+        const channel = echo.private(channelName);
 
-        // Subscribe to private channel for current user
-        const channel = echo.private(`chat.${currentUser.id}`);
-
-        // Debug: Listen to ALL events on this channel
-        channel.listenToAll((eventName, data) => {
-            console.log('🎯 Event received on channel:', eventName, data);
-        });
-
-        // Try listening with dot prefix (when no broadcastAs)
-        channel.listen('.MessageSent', (event) => {
-            console.log('📨 [.MessageSent] Event received:', event);
-            handleMessageReceived(event);
-        });
-
-        // Try listening without dot (if broadcastAs exists)
-        channel.listen('MessageSent', (event) => {
-            console.log('📨 [MessageSent] Event received:', event);
-            handleMessageReceived(event);
-        });
-
-        // Also try the full namespace
-        channel.listen('App\\Events\\MessageSent', (event) => {
-            console.log('📨 [Full namespace] Event received:', event);
-            handleMessageReceived(event);
-        });
-
-        // Handle received message
         function handleMessageReceived(event) {
-            console.log('📊 Full event data:', JSON.stringify(event, null, 2));
-            console.log('👤 Current active user ID:', activeUser?.id);
-            console.log('📤 Message sender_id:', event.sender_id);
-
-            // Event data is flat (not nested) because of broadcastWith()
             const message = event;
+            if (!message) return;
 
-            // If chatting with the sender, add message to current conversation
-            if (activeUser && message.sender_id === activeUser.id) {
-                console.log('✅ Adding message to conversation - User is viewing this chat');
+            if (message.id && seenMessageIdsRef.current.has(message.id)) {
+                return;
+            }
+            if (message.id) {
+                seenMessageIdsRef.current.add(message.id);
+            }
 
-                // Add message to UI
+            const viewingUser = activeUserRef.current;
+            const isViewingSender =
+                viewingUser && Number(message.sender_id) === Number(viewingUser.id);
+
+            if (isViewingSender) {
                 setMessages(prevMessages => {
-                    // Avoid duplicates
                     const exists = prevMessages.some(m => m.id === message.id);
-                    if (exists) {
-                        console.log('⚠️ Message already exists, skipping duplicate');
-                        return prevMessages;
-                    }
+                    if (exists) return prevMessages;
                     return [...prevMessages, message];
                 });
 
-                // IMPORTANT: Mark as read immediately since user is actively viewing the chat
-                console.log('📖 Calling markMessagesAsRead API for user:', activeUser.id);
-                markMessagesAsRead(activeUser.id)
-                    .then(() => {
-                        console.log('✅ markMessagesAsRead API called successfully');
-
-                        // Reload conversation to get updated read status
-                        console.log('🔄 Calling getConversation API to refresh messages...');
-                        return getConversation(activeUser.id);
-                    })
+                markMessagesAsRead(viewingUser.id)
+                    .then(() => getConversation(viewingUser.id))
                     .then(updatedMessages => {
-                        console.log('✅ getConversation API returned:', updatedMessages?.length, 'messages');
                         setMessages(updatedMessages);
                     })
-                    .catch(err => console.error('❌ Failed to mark as read:', err));
-            } else {
-                // Message from another user (not currently viewing their chat)
-                console.log('⚠️ Message from different user. Sender:', message.sender_id, 'Active user:', activeUser?.id);
-            }
+                    .catch(err => console.error('Failed to mark as read:', err));
 
-            // Refresh user list to update unread message counts
-            console.log('🔄 Refreshing user list...');
-            getUsers()
-                .then(res => {
-                    const filteredUsers = res.filter(u => u.id !== currentUser.id);
-                    setUsers(filteredUsers);
-                    console.log('✅ User list refreshed');
-                })
-                .catch(err => console.error('❌ Failed to refresh users:', err));
+                setUsers(prevUsers =>
+                    prevUsers.map(u =>
+                        Number(u.id) === Number(viewingUser.id)
+                            ? { ...u, unread_count: 0 }
+                            : u
+                    )
+                );
+            } else {
+                // Immediately increment unread count in front of the sender's name
+                setUsers(prevUsers =>
+                    prevUsers.map(u =>
+                        Number(u.id) === Number(message.sender_id)
+                            ? { ...u, unread_count: Number(u.unread_count || 0) + 1 }
+                            : u
+                    )
+                );
+
+                // Sync with backend user list
+                getUsers()
+                    .then(res => {
+                        const filteredUsers = res.filter(u => u.id !== currentUser.id);
+                        setUsers(filteredUsers);
+                    })
+                    .catch(err => console.error('Failed to refresh users:', err));
+            }
         }
 
-        // Listen for subscription success (debugging)
-        channel.subscription.bind('pusher:subscription_succeeded', () => {
-            console.log('✅ Successfully subscribed to private channel:', `chat.${currentUser.id}`);
-        });
+        channel.listen('.MessageSent', handleMessageReceived);
 
         channel.subscription.bind('pusher:subscription_error', (err) => {
-            console.error('❌ Subscription error:', err);
+            console.error('Pusher subscription error:', err);
         });
 
-        // Cleanup on unmount or when currentUser changes
         return () => {
-            console.log('Cleaning up Pusher listener');
-            channel.stopListening('MessageSent');
-            echo.leave(`chat.${currentUser.id}`);
+            channel.stopListening('.MessageSent');
+            echo.leave(channelName);
         };
-    }, [currentUser, activeUser]);
+    }, [currentUser?.id]);
 
     // ✅ Update active user status when users list refreshes
     useEffect(() => {
         if (activeUser && users.length > 0) {
             const updatedActiveUser = users.find(u => u.id === activeUser.id);
-            if (updatedActiveUser) {
+            if (
+                updatedActiveUser &&
+                (updatedActiveUser.is_online !== activeUser.is_online ||
+                    updatedActiveUser.last_seen !== activeUser.last_seen ||
+                    updatedActiveUser.name !== activeUser.name)
+            ) {
                 setActiveUser(updatedActiveUser);
             }
         }
-    }, [users]);
+    }, [users, activeUser]);
 
     // ✅ Load conversation when user selected
     const handleSelectUser = async (user) => {
         setActiveUser(user);
+        setUsers(prevUsers =>
+            prevUsers.map(u =>
+                Number(u.id) === Number(user.id) ? { ...u, unread_count: 0 } : u
+            )
+        );
+
         try {
             const res = await getConversation(user.id);
-            setMessages(res); // res is already data
+            setMessages(res);
 
-            // Mark all messages from this user as read
             markMessagesAsRead(user.id)
                 .then(async () => {
-                    console.log('Messages marked as read');
-                    // Reload conversation to get updated is_read status
                     const updatedMessages = await getConversation(user.id);
                     setMessages(updatedMessages);
                 })
                 .catch(err => console.error('Failed to mark messages as read:', err));
 
-            // Update active user status from refreshed users list
             const refreshedUser = users.find(u => u.id === user.id);
             if (refreshedUser) {
-                setActiveUser(refreshedUser);
+                setActiveUser({ ...refreshedUser, unread_count: 0 });
             }
         } catch (err) {
             console.error('Failed to load conversation:', err);

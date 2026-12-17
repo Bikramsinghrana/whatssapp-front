@@ -23,7 +23,7 @@ function UserList({ users = [], onSelect, activeUser }) {
     // Check if user is online
     const isUserOnline = (user) => {
         // Check if user has is_online field
-        if (user.hasOwnProperty('is_online')) {
+        if (Object.prototype.hasOwnProperty.call(user, 'is_online')) {
             return user.is_online === 1 || user.is_online === true;
         }
 
@@ -90,7 +90,17 @@ function UserList({ users = [], onSelect, activeUser }) {
                                 {getInitials(user.name)}
                             </div>
                             <div className="user-list-info">
-                                <div className="user-list-name">{user.name}</div>
+                                <div className="user-list-name-row">
+                                    <div className="user-list-name">{user.name}</div>
+                                    {Number(user.unread_count) > 0 && (
+                                        <span
+                                            className="unread-badge"
+                                            title={`${user.unread_count} unread message${Number(user.unread_count) > 1 ? 's' : ''}`}
+                                        >
+                                            {user.unread_count}
+                                        </span>
+                                    )}
+                                </div>
                                 <div className={`user-list-status ${isUserOnline(user) ? 'online' : 'offline'}`}>
                                     <span className={`status-dot ${isUserOnline(user) ? 'online' : 'offline'}`}></span>
                                     {getUserStatus(user)}
