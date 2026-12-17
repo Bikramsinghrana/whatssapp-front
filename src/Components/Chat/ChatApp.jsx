@@ -153,7 +153,7 @@ const ChatApp = () => {
 
         function handleMessageDelivered(event) {
             if (!event?.id) return;
-            deliveredIdsRef.current.add(event.id);
+            deliveredIdsRef.current.add(Number(event.id));
 
             const viewingUser = activeUserRef.current;
             if (viewingUser && Number(event.receiver_id) === Number(viewingUser.id)) {
@@ -171,7 +171,9 @@ const ChatApp = () => {
 
         function handleMessageRead(event) {
             if (!event) return;
-            const readIds = Array.isArray(event.message_ids) ? event.message_ids : [];
+            const readIds = Array.isArray(event.message_ids)
+                ? event.message_ids.map(id => Number(id))
+                : [];
             readIds.forEach(id => readIdsRef.current.add(id));
 
             const viewingUser = activeUserRef.current;
@@ -179,7 +181,7 @@ const ChatApp = () => {
                 setMessages(prevMessages =>
                     prevMessages.map(msg => {
                         const isMine = Number(msg.sender_id) === Number(currentUser.id);
-                        const matchesId = readIds.length === 0 || readIds.includes(msg.id);
+                        const matchesId = readIds.length === 0 || readIds.includes(Number(msg.id));
                         if (isMine && matchesId) {
                             return {
                                 ...msg,
@@ -265,8 +267,8 @@ const ChatApp = () => {
 
             const hydratedMessage = {
                 ...res,
-                ...(deliveredIdsRef.current.has(res.id) ? { status: 'delivered' } : {}),
-                ...(readIdsRef.current.has(res.id) ? { is_read: true, status: 'seen' } : {}),
+                ...(deliveredIdsRef.current.has(Number(res.id)) ? { status: 'delivered' } : {}),
+                ...(readIdsRef.current.has(Number(res.id)) ? { is_read: true, status: 'seen' } : {}),
             };
 
             setMessages(prevMessages => {
