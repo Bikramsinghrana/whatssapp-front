@@ -106,4 +106,11 @@ export const updateMessageStatus = (messageId, status) => api.patch(`/messages/$
 // ✅ Delete message
 export const deleteMessage = (messageId) => api.delete(`/messages/${messageId}`);
 
+// ✅ Fetch attached file as base64 JSON (avoids browser download manager interception)
+export const fetchMessageFile = (messageId) =>
+  api.get(`/messages/${messageId}/file`, {
+    params: { format: "json" },
+    timeout: 30000,
+  });
+
 export default api;

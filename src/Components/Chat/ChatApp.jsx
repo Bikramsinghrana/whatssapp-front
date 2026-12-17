@@ -12,8 +12,10 @@ const ChatApp = () => {
     const [activeUser, setActiveUser] = useState(null);
     const [messages, setMessages] = useState([]);
     const [input, setInput] = useState('');
+    const [sending, setSending] = useState(false);
     const [currentUser, setCurrentUser] = useState(null);
     const activeUserRef = useRef(null);
+    const sendingRef = useRef(false);
     const seenMessageIdsRef = useRef(new Set());
     const deliveredIdsRef = useRef(new Set());
     const readIdsRef = useRef(new Set());
@@ -258,10 +260,16 @@ const ChatApp = () => {
 
     // ✅ Send message with optional file
     const handleSend = async (file) => {
+        if (sendingRef.current) return;
         if ((!input.trim() && !file) || !activeUser) return;
 
+        sendingRef.current = true;
+        setSending(true);
+        const messageText = input;
+        setInput('');
+
         try {
-            const data = { receiver_id: activeUser.id, message: input };
+            const data = { receiver_id: activeUser.id, message: messageText };
             // Only pass file parameter if file exists, otherwise pass undefined
             const res = await sendMessage(data, file);
 
@@ -275,10 +283,13 @@ const ChatApp = () => {
                 if (prevMessages.some(m => m.id === hydratedMessage.id)) return prevMessages;
                 return [...prevMessages, hydratedMessage];
             });
-            setInput('');
         } catch (err) {
             console.error('Failed to send message:', err);
+            setInput(prev => prev || messageText);
             alert('Failed to send message. Please try again.');
+        } finally {
+            sendingRef.current = false;
+            setSending(false);
         }
     };
 
@@ -343,6 +354,7 @@ const ChatApp = () => {
                             onSend={handleSend}
                             input={input}
                             setInput={setInput}
+                            sending={sending}
                             user={activeUser}
                             activeUser={activeUser}
                             onDeleteMessage={handleDeleteMessage}

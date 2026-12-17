@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { deleteMessage } from '../../Common/Api';
+import { deleteMessage, fetchMessageFile } from '../../Common/Api';
 
-function ChatRoom({ messages, onSend, input, setInput, activeUser, onDeleteMessage }) {
+function ChatRoom({ messages, onSend, input, setInput, sending = false, activeUser, onDeleteMessage }) {
     const endRef = useRef(null);
     const fileInputRef = useRef(null);
     const [currentUserId, setCurrentUserId] = useState(null);
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
     const [deletingMessageId, setDeletingMessageId] = useState(null);
+    const [loadingFileId, setLoadingFileId] = useState(null);
+    const [previewFile, setPreviewFile] = useState(null);
 
     // Common emojis for quick access
     const commonEmojis = [
@@ -50,6 +52,14 @@ function ChatRoom({ messages, onSend, input, setInput, activeUser, onDeleteMessa
     useEffect(() => {
         endRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, [messages]);
+
+    useEffect(() => {
+        return () => {
+            if (previewFile?.url) {
+                URL.revokeObjectURL(previewFile.url);
+            }
+        };
+    }, [previewFile]);
 
     const getInitials = (name) => {
         if (!name) return '?';
@@ -212,10 +222,91 @@ function ChatRoom({ messages, onSend, input, setInput, activeUser, onDeleteMessa
         // If file_path exists, construct URL
         if (msg.file_path) {
             const baseUrl = 'http://127.0.0.1:8000';
-            return `${baseUrl}/storage/${msg.file_path}`;
+            return encodeURI(`${baseUrl}/storage/${msg.file_path}`);
         }
 
         return null;
+    };
+
+    // for imag eand pdf preview and download
+
+    const formatFileSize = (bytes) => {
+        if (!bytes && bytes !== 0) return '';
+        if (bytes < 1024) return `${bytes} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    };
+
+    const closePreview = () => {
+        setPreviewFile(null);
+    };
+
+    const base64ToBlob = (base64, mimeType) => {
+        const byteCharacters = atob(base64);
+        const byteArrays = [];
+        for (let offset = 0; offset < byteCharacters.length; offset += 8192) {
+            const slice = byteCharacters.slice(offset, offset + 8192);
+            const byteNumbers = new Array(slice.length);
+            for (let i = 0; i < slice.length; i++) {
+                byteNumbers[i] = slice.charCodeAt(i);
+            }
+            byteArrays.push(new Uint8Array(byteNumbers));
+        }
+        return new Blob(byteArrays, { type: mimeType });
+    };
+
+    const loadFileBlob = async (msg) => {
+        const res = await fetchMessageFile(msg.id);
+        if (!res?.content) {
+            throw new Error('Missing file payload');
+        }
+        const mimeType = res.file_type || msg.file_type || 'application/octet-stream';
+        const fileName = res.file_name || msg.file_name || 'file';
+        const blob = base64ToBlob(res.content, mimeType);
+        return { blob, mimeType, fileName };
+    };
+
+    const handleViewFile = async (msg) => {
+        if (!msg?.id || loadingFileId) return;
+        setLoadingFileId(msg.id);
+        try {
+            const { blob, mimeType, fileName } = await loadFileBlob(msg);
+            const url = URL.createObjectURL(blob);
+
+            setPreviewFile({
+                id: msg.id,
+                url,
+                name: fileName,
+                type: mimeType,
+            });
+        } catch (err) {
+            console.error('Failed to open file:', err);
+            alert('Unable to open this file. Please try downloading it.');
+        } finally {
+            setLoadingFileId(null);
+        }
+    };
+
+    const handleDownloadFile = async (msg) => {
+        if (!msg?.id || loadingFileId) return;
+        setLoadingFileId(msg.id);
+        try {
+            const { blob, fileName } = await loadFileBlob(msg);
+            const url = URL.createObjectURL(blob);
+
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = fileName;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (err) {
+            console.error('Failed to download file:', err);
+            alert('Failed to download file.');
+        } finally {
+            setLoadingFileId(null);
+        }
     };
 
     return (
@@ -278,16 +369,49 @@ function ChatRoom({ messages, onSend, input, setInput, activeUser, onDeleteMessa
                                                     }}
                                                 />
                                             ) : (
-                                                <a
-                                                    href={getFileUrl(msg)}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="message-file-link"
-                                                    download={msg.file_name}
-                                                >
-                                                    <span className="file-icon">{getFileIcon(msg.file_name)}</span>
-                                                    <span className="file-name">{msg.file_name || 'Download File'}</span>
-                                                </a>
+                                                <div className="message-file-card">
+                                                    <div
+                                                        className="message-file-link"
+                                                        role="button"
+                                                        tabIndex={0}
+                                                        onClick={() => handleViewFile(msg)}
+                                                        onKeyDown={(e) => {
+                                                            if (e.key === 'Enter' || e.key === ' ') {
+                                                                e.preventDefault();
+                                                                handleViewFile(msg);
+                                                            }
+                                                        }}
+                                                        title="Click to read / view file"
+                                                    >
+                                                        <span className="file-icon">{getFileIcon(msg.file_name)}</span>
+                                                        <div className="file-meta">
+                                                            <span className="file-name">{msg.file_name || 'Attachment'}</span>
+                                                            {msg.file_size ? (
+                                                                <span className="file-size">{formatFileSize(msg.file_size)}</span>
+                                                            ) : null}
+                                                        </div>
+                                                    </div>
+                                                    <div className="file-actions">
+                                                        <button
+                                                            type="button"
+                                                            className="file-action-btn"
+                                                            onClick={() => handleViewFile(msg)}
+                                                            disabled={loadingFileId === msg.id}
+                                                            title="Read / View file"
+                                                        >
+                                                            {loadingFileId === msg.id ? 'Loading...' : 'View'}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="file-action-btn"
+                                                            onClick={() => handleDownloadFile(msg)}
+                                                            disabled={loadingFileId === msg.id}
+                                                            title="Download file"
+                                                        >
+                                                            Download
+                                                        </button>
+                                                    </div>
+                                                </div>
                                             )}
                                         </div>
                                     )}
@@ -345,6 +469,7 @@ function ChatRoom({ messages, onSend, input, setInput, activeUser, onDeleteMessa
                         type="button"
                         title="Attach file"
                         onClick={handleFileAttachment}
+                        disabled={sending}
                     >
                         📎
                     </button>
@@ -354,7 +479,12 @@ function ChatRoom({ messages, onSend, input, setInput, activeUser, onDeleteMessa
                         value={input}
                         placeholder="Type a message..."
                         onChange={e => setInput(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && !e.shiftKey && input.trim() && onSend()}
+                        onKeyDown={e => {
+                            if (e.key === 'Enter' && !e.shiftKey && !sending && input.trim()) {
+                                e.preventDefault();
+                                onSend();
+                            }
+                        }}
                     />
 
                     {/* Emoji Button with Picker */}
@@ -392,7 +522,7 @@ function ChatRoom({ messages, onSend, input, setInput, activeUser, onDeleteMessa
                         className="send-btn-modern"
                         type="button"
                         onClick={() => onSend()}
-                        disabled={!input.trim()}
+                        disabled={sending || !input.trim()}
                         title="Send message"
                         style={{
                             background: 'linear-gradient(135deg, #6e8efb, #a777e3)',
@@ -428,6 +558,65 @@ function ChatRoom({ messages, onSend, input, setInput, activeUser, onDeleteMessa
                     </button>
                 </div>
             </div>
+
+            {previewFile && (
+                <div className="file-preview-overlay" onClick={closePreview}>
+                    <div className="file-preview-modal" onClick={(e) => e.stopPropagation()}>
+                        <div className="file-preview-header">
+                            <span className="file-preview-title">{previewFile.name}</span>
+                            <div className="file-preview-actions">
+                                <a
+                                    href={previewFile.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="preview-btn"
+                                >
+                                    Open Tab
+                                </a>
+                                <a
+                                    href={previewFile.url}
+                                    download={previewFile.name}
+                                    className="preview-btn preview-btn-primary"
+                                >
+                                    Download
+                                </a>
+                                <button
+                                    type="button"
+                                    className="preview-close-btn"
+                                    onClick={closePreview}
+                                    aria-label="Close preview"
+                                >
+                                    ×
+                                </button>
+                            </div>
+                        </div>
+                        <div className="file-preview-body">
+                            {previewFile.type.includes('pdf') ||
+                            previewFile.name.toLowerCase().endsWith('.pdf') ||
+                            previewFile.type.startsWith('text/') ? (
+                                <iframe
+                                    src={previewFile.url}
+                                    title={previewFile.name}
+                                    className="file-preview-iframe"
+                                />
+                            ) : previewFile.type.startsWith('video/') ? (
+                                <video src={previewFile.url} controls className="file-preview-video" />
+                            ) : (
+                                <div className="file-preview-fallback">
+                                    <p>Preview is not supported for this file type.</p>
+                                    <a
+                                        href={previewFile.url}
+                                        download={previewFile.name}
+                                        className="preview-btn preview-btn-primary"
+                                    >
+                                        Download {previewFile.name}
+                                    </a>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
