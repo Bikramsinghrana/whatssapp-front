@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { deleteMessage } from '../../Common/Api';
 
-function ChatRoom({ messages, onSend, input, setInput, user, activeUser, onDeleteMessage }) {
+function ChatRoom({ messages, onSend, input, setInput, activeUser, onDeleteMessage }) {
     const endRef = useRef(null);
     const fileInputRef = useRef(null);
     const [currentUserId, setCurrentUserId] = useState(null);
@@ -112,7 +112,7 @@ function ChatRoom({ messages, onSend, input, setInput, user, activeUser, onDelet
         if (!user) return false;
 
         // Check if user has is_online field
-        if (user.hasOwnProperty('is_online')) {
+        if (Object.prototype.hasOwnProperty.call(user, 'is_online')) {
             return user.is_online === 1 || user.is_online === true;
         }
 
@@ -156,28 +156,20 @@ function ChatRoom({ messages, onSend, input, setInput, user, activeUser, onDelet
 
     // Get message delivery status (single tick or double tick)
     const getMessageStatus = (message) => {
-        // Check if message is read (is_read = 1 or true)
-        if (message.is_read === 1 || message.is_read === true) {
+        if (
+            message.is_read === 1 ||
+            message.is_read === true ||
+            message.status === 'read' ||
+            message.status === 'seen'
+        ) {
             return <span className="tick-icon read">✓✓</span>; // Blue double tick (read)
         }
 
-        // Check if message has explicit status from backend
-        if (message.status === 'read') {
-            return <span className="tick-icon read">✓✓</span>; // Blue double tick (read)
-        } else if (message.status === 'delivered' || message.is_delivered) {
+        if (message.status === 'delivered' || message.is_delivered) {
             return <span className="tick-icon delivered">✓✓</span>; // White double tick (delivered)
-        } else if (message.status === 'sent') {
-            return <span className="tick-icon sent">✓</span>; // Gray single tick (sent)
         }
 
-        // If no explicit status, check if receiver is online
-        // If receiver is online, assume delivered (double tick)
-        // If receiver is offline, show single tick
-        if (isUserOnline(activeUser)) {
-            return <span className="tick-icon delivered">✓✓</span>; // Receiver is online, delivered
-        } else {
-            return <span className="tick-icon sent">✓</span>; // Receiver is offline, just sent
-        }
+        return <span className="tick-icon sent">✓</span>; // Single tick (sent)
     };
 
     // Handle delete message

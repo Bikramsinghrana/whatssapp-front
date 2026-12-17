@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import './../../assets/css/chatapp.css';
-import { getUsers, getConversation, sendMessage, logout, sendHeartbeat, updateOnlineStatus, markMessagesAsRead } from '../../Common/Api';
+import { getUsers, getConversation, sendMessage, logout, sendHeartbeat, updateOnlineStatus, markMessagesAsRead, markMessageDelivered } from '../../Common/Api';
 import echo from '../../utils/echo';
 
 import ChatRoom from './ChatRoom';
@@ -15,6 +15,8 @@ const ChatApp = () => {
     const [currentUser, setCurrentUser] = useState(null);
     const activeUserRef = useRef(null);
     const seenMessageIdsRef = useRef(new Set());
+    const deliveredIdsRef = useRef(new Set());
+    const readIdsRef = useRef(new Set());
     const navigate = useNavigate();
 
     useEffect(() => {
@@ -133,6 +135,12 @@ const ChatApp = () => {
                     )
                 );
 
+                // Mark as delivered in backend so sender gets real-time double tick
+                if (message.id) {
+                    markMessageDelivered(message.id)
+                        .catch(err => console.error('Failed to mark as delivered:', err));
+                }
+
                 // Sync with backend user list
                 getUsers()
                     .then(res => {
@@ -143,7 +151,52 @@ const ChatApp = () => {
             }
         }
 
+        function handleMessageDelivered(event) {
+            if (!event?.id) return;
+            deliveredIdsRef.current.add(event.id);
+
+            const viewingUser = activeUserRef.current;
+            if (viewingUser && Number(event.receiver_id) === Number(viewingUser.id)) {
+                setMessages(prevMessages =>
+                    prevMessages.map(msg =>
+                        Number(msg.id) === Number(event.id) &&
+                        !msg.is_read &&
+                        msg.status !== 'seen'
+                            ? { ...msg, status: 'delivered' }
+                            : msg
+                    )
+                );
+            }
+        }
+
+        function handleMessageRead(event) {
+            if (!event) return;
+            const readIds = Array.isArray(event.message_ids) ? event.message_ids : [];
+            readIds.forEach(id => readIdsRef.current.add(id));
+
+            const viewingUser = activeUserRef.current;
+            if (viewingUser && Number(event.reader_id) === Number(viewingUser.id)) {
+                setMessages(prevMessages =>
+                    prevMessages.map(msg => {
+                        const isMine = Number(msg.sender_id) === Number(currentUser.id);
+                        const matchesId = readIds.length === 0 || readIds.includes(msg.id);
+                        if (isMine && matchesId) {
+                            return {
+                                ...msg,
+                                is_read: true,
+                                status: 'seen',
+                                read_at: event.read_at || msg.read_at,
+                            };
+                        }
+                        return msg;
+                    })
+                );
+            }
+        }
+
         channel.listen('.MessageSent', handleMessageReceived);
+        channel.listen('.MessageDelivered', handleMessageDelivered);
+        channel.listen('.MessageRead', handleMessageRead);
 
         channel.subscription.bind('pusher:subscription_error', (err) => {
             console.error('Pusher subscription error:', err);
@@ -151,6 +204,8 @@ const ChatApp = () => {
 
         return () => {
             channel.stopListening('.MessageSent');
+            channel.stopListening('.MessageDelivered');
+            channel.stopListening('.MessageRead');
             echo.leave(channelName);
         };
     }, [currentUser?.id]);
@@ -207,7 +262,17 @@ const ChatApp = () => {
             const data = { receiver_id: activeUser.id, message: input };
             // Only pass file parameter if file exists, otherwise pass undefined
             const res = await sendMessage(data, file);
-            setMessages([...messages, res]); // res is the saved message
+
+            const hydratedMessage = {
+                ...res,
+                ...(deliveredIdsRef.current.has(res.id) ? { status: 'delivered' } : {}),
+                ...(readIdsRef.current.has(res.id) ? { is_read: true, status: 'seen' } : {}),
+            };
+
+            setMessages(prevMessages => {
+                if (prevMessages.some(m => m.id === hydratedMessage.id)) return prevMessages;
+                return [...prevMessages, hydratedMessage];
+            });
             setInput('');
         } catch (err) {
             console.error('Failed to send message:', err);
@@ -218,7 +283,7 @@ const ChatApp = () => {
     // ✅ Handle delete message
     const handleDeleteMessage = (messageId) => {
         // Remove message from local state
-        setMessages(messages.filter(msg => msg.id !== messageId));
+        setMessages(prevMessages => prevMessages.filter(msg => msg.id !== messageId));
     };
 
     // ✅ Logout

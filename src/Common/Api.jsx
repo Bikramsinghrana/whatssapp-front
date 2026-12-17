@@ -97,6 +97,9 @@ export const sendHeartbeat = () => api.post("/user/heartbeat");
 // ✅ Mark messages as read
 export const markMessagesAsRead = (userId) => api.post("/messages/read", { user_id: userId });
 
+// ✅ Mark message as delivered
+export const markMessageDelivered = (messageId) => api.put(`/messages/${messageId}/delivered`);
+
 // ✅ Update message delivery status
 export const updateMessageStatus = (messageId, status) => api.patch(`/messages/${messageId}/status`, { status });
 

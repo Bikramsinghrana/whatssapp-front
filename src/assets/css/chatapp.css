@@ -622,10 +622,10 @@ body {
   display: inline-block;
 }
 
-/* Blue/green ticks for read messages (WhatsApp style) */
+/* Blue ticks for read/seen messages */
 .tick-icon.read {
-  color: #4ade80;
-  text-shadow: 0 0 2px rgba(74, 222, 128, 0.5);
+  color: #00e5ff;
+  text-shadow: 0 0 4px rgba(0, 229, 255, 0.55);
 }
 
 /* White ticks for delivered */
